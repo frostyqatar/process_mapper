@@ -1,0 +1,2280 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Process Tree Mapper</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    /* Grid background for the canvas */
+    .grid-bg {
+      background-image: linear-gradient(to right, rgb(226 232 240) 1px, transparent 1px),
+                        linear-gradient(to bottom, rgb(226 232 240) 1px, transparent 1px);
+      background-size: 20px 20px;
+      background-position: 0 0, 0 0;
+    }
+    .hide-scrollbar::-webkit-scrollbar{ width:0; height:0 }
+    .node-selected .node-shape { stroke: #2563eb !important; stroke-width: 3px !important; }
+    .link-selected { stroke: #2563eb !important; stroke-width: 3px !important; }
+    .guide-line { stroke: #94a3b8; stroke-dasharray: 4 4; pointer-events: none; }
+    .context-menu { position: absolute; background: white; border: 1px solid #e2e8f0; border-radius: 0.5rem; box-shadow: 0 10px 20px rgba(0,0,0,.08); z-index: 50; }
+    .context-menu button { display:block; width:100%; text-align:left; padding: .5rem .75rem; }
+    .context-menu button:hover { background:#f1f5f9; }
+    
+    /* Department color coding */
+    .dept-level-0 { border-color: #1f2937; background-color: #f9fafb; }
+    .dept-level-1 { border-color: #3b82f6; background-color: #eff6ff; }
+    .dept-level-2 { border-color: #10b981; background-color: #ecfdf5; }
+    .dept-level-3 { border-color: #f59e0b; background-color: #fffbeb; }
+    .dept-level-4 { border-color: #ef4444; background-color: #fef2f2; }
+    
+    /* Process indicators */
+    .process-indicator { 
+      display: inline-block; 
+      width: 8px; 
+      height: 8px; 
+      border-radius: 50%; 
+      margin-right: 6px; 
+    }
+    .process-start { background-color: #10B981; }
+    .process-task { background-color: #3B82F6; }
+    .process-gateway { background-color: #F59E0B; }
+    .process-end { background-color: #EF4444; }
+    
+    /* Hierarchy tree styling */
+    .hierarchy-node {
+      border: 2px solid #e2e8f0;
+      border-radius: 12px;
+      padding: 12px;
+      margin: 8px;
+      background: white;
+      cursor: pointer;
+      transition: all 0.2s;
+      position: relative;
+    }
+    .hierarchy-node:hover {
+      border-color: #3b82f6;
+      box-shadow: 0 4px 12px rgba(0,0,0,0.1);
+    }
+    .hierarchy-processes {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 4px;
+      margin-top: 8px;
+    }
+    .hierarchy-process-badge {
+      background: #f1f5f9;
+      border: 1px solid #e2e8f0;
+      border-radius: 6px;
+      padding: 4px 8px;
+      font-size: 11px;
+      cursor: pointer;
+      transition: all 0.2s;
+    }
+    .hierarchy-process-badge:hover {
+      background: #e2e8f0;
+      transform: translateY(-1px);
+    }
+    .hierarchy-process-badge.selected {
+      background: #3b82f6;
+      color: white;
+      border-color: #2563eb;
+    }
+
+    /* Process relationship nodes */
+    .process-relationship-node {
+      border: 2px solid #e2e8f0;
+      border-radius: 12px;
+      padding: 16px;
+      background: white;
+      cursor: pointer;
+      transition: all 0.2s;
+      min-width: 200px;
+      text-align: center;
+    }
+    .process-relationship-node:hover {
+      border-color: #3b82f6;
+      box-shadow: 0 4px 12px rgba(0,0,0,0.1);
+    }
+    .process-relationship-node.selected {
+      border-color: #2563eb;
+      box-shadow: 0 4px 12px rgba(59, 130, 246, 0.3);
+    }
+  </style>
+</head>
+<body class="h-screen w-screen overflow-hidden bg-slate-50 text-slate-900">
+  <div class="flex h-full w-full">
+    <!-- Left Sidebar -->
+    <aside class="w-80 bg-white border-r border-slate-200 flex flex-col">
+      <div class="p-4 border-b border-slate-200 flex items-center justify-between">
+        <div class="font-semibold">Process Tree Mapper</div>
+        <div class="text-xs text-slate-500">Enhanced</div>
+      </div>
+
+      <!-- Actions -->
+      <div class="p-3 flex gap-2 border-b border-slate-200">
+        <button id="newBtn" class="px-3 py-1.5 rounded-xl bg-slate-900 text-white text-sm">New</button>
+        <label class="px-3 py-1.5 rounded-xl bg-slate-100 text-sm cursor-pointer">
+          Import
+          <input id="importInput" type="file" accept="application/json" class="hidden" />
+        </label>
+        <button id="exportBtn" class="px-3 py-1.5 rounded-xl bg-slate-100 text-sm">Export JSON</button>
+        <button id="exportImageBtn" class="px-3 py-1.5 rounded-xl bg-slate-100 text-sm">Export Image</button>
+      </div>
+
+      <!-- Finder / Palette -->
+      <div id="paletteSection" class="p-3 border-b border-slate-200 hidden">
+        <div class="text-xs uppercase tracking-wider text-slate-500 mb-2">BPMN Elements</div>
+        <div class="text-xs text-slate-600 mb-3">Drag to canvas to model process flow</div>
+        <div id="palette" class="grid grid-cols-2 gap-2">
+          <div class="palette-item" draggable="true" data-type="start" title="Start Event">
+            <div class="border rounded-xl p-3 flex flex-col items-center gap-2 hover:bg-slate-50">
+              <svg width="60" height="40"><circle cx="30" cy="20" r="12" stroke="#334155" stroke-width="2" fill="#10B981"/></svg>
+              <div class="text-xs">Start</div>
+            </div>
+          </div>
+          <div class="palette-item" draggable="true" data-type="task" title="Task">
+            <div class="border rounded-xl p-3 flex flex-col items-center gap-2 hover:bg-slate-50">
+              <svg width="60" height="40"><rect x="10" y="6" width="40" height="28" rx="6" stroke="#334155" stroke-width="2" fill="#3B82F6"/></svg>
+              <div class="text-xs">Task</div>
+            </div>
+          </div>
+          <div class="palette-item" draggable="true" data-type="gateway" title="Gateway">
+            <div class="border rounded-xl p-3 flex flex-col items-center gap-2 hover:bg-slate-50">
+              <svg width="60" height="40"><polygon points="30,6 50,20 30,34 10,20" stroke="#334155" stroke-width="2" fill="#F59E0B"/></svg>
+              <div class="text-xs">Gateway</div>
+            </div>
+          </div>
+          <div class="palette-item" draggable="true" data-type="end" title="End Event">
+            <div class="border rounded-xl p-3 flex flex-col items-center gap-2 hover:bg-slate-50">
+              <svg width="60" height="40"><circle cx="30" cy="20" r="12" stroke="#334155" stroke-width="4" fill="#EF4444"/></svg>
+              <div class="text-xs">End</div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Process Selection for Mapping -->
+      <div id="processMappingSection" class="p-3 border-b border-slate-200 hidden">
+        <div class="text-xs uppercase tracking-wider text-slate-500 mb-2">Selected Process</div>
+        <div id="selectedProcessInfo" class="text-sm text-slate-600 mb-2">No process selected</div>
+        <button id="selectProcessBtn" class="w-full px-3 py-1.5 rounded-lg bg-slate-100 text-sm">Select Process</button>
+      </div>
+
+      <!-- Org Tree -->
+      <div class="p-3 flex-1 overflow-y-auto hide-scrollbar">
+        <div class="flex items-center justify-between mb-2">
+          <div class="text-xs uppercase tracking-wider text-slate-500">Organization Tree</div>
+          <button id="addDeptRoot" class="text-xs px-2 py-1 rounded-lg bg-slate-100">+ Dept</button>
+        </div>
+        <div id="treeContainer" class="text-sm"></div>
+      </div>
+    </aside>
+
+    <!-- Main -->
+    <main class="flex-1 flex flex-col">
+      <!-- Top Bar -->
+      <div class="h-14 bg-white border-b border-slate-200 flex items-center px-4 gap-2">
+        <div class="inline-flex rounded-xl bg-slate-100 p-1">
+          <button id="tabHierarchy" class="px-3 py-1.5 rounded-lg text-sm bg-white shadow">Hierarchy</button>
+          <button id="tabRelationships" class="px-3 py-1.5 rounded-lg text-sm">Process Relationships</button>
+          <button id="tabProcessMapping" class="px-3 py-1.5 rounded-lg text-sm">Process Mapping</button>
+        </div>
+        <div class="grow"></div>
+        <label class="text-sm flex items-center gap-2">
+          New processes to dept:
+          <select id="activeDeptSelect" class="border rounded-lg px-2 py-1 text-sm"></select>
+        </label>
+        <div class="flex items-center gap-1 ml-4">
+          <button id="fitBtn" class="px-2 py-1 text-sm rounded-lg bg-slate-100">Fit</button>
+          <button id="zoomOutBtn" class="px-2 py-1 text-sm rounded-lg bg-slate-100">−</button>
+          <span id="zoomLabel" class="w-14 text-center text-sm">100%</span>
+          <button id="zoomInBtn" class="px-2 py-1 text-sm rounded-lg bg-slate-100">+</button>
+          <label class="ml-3 text-sm flex items-center gap-2"><input id="snapToggle" type="checkbox" class="accent-slate-900" checked/> Snap</label>
+          <label class="ml-2 text-sm flex items-center gap-2"><input id="gridToggle" type="checkbox" class="accent-slate-900" checked/> Grid</label>
+        </div>
+      </div>
+
+      <!-- Views -->
+      <section id="viewHierarchy" class="flex-1 overflow-auto">
+        <div class="p-6">
+          <h2 class="text-lg font-semibold mb-3">Organizational Hierarchy</h2>
+          <p class="text-slate-600 mb-4">Visual representation of your organization structure. Click on processes to model their internal flow or view relationships.</p>
+          <div id="hierarchyVisualization" class="bg-white border border-slate-200 rounded-xl p-6 overflow-auto"></div>
+        </div>
+      </section>
+
+      <section id="viewRelationships" class="flex-1 relative hidden">
+        <div class="p-6">
+          <h2 class="text-lg font-semibold mb-3">Process Relationships</h2>
+          <p class="text-slate-600 mb-4">Model relationships between different processes across departments. Connect processes to show dependencies and flow.</p>
+        </div>
+        <div id="relationshipsCanvasWrapper" class="absolute inset-0 mt-24 grid-bg"></div>
+      </section>
+
+      <section id="viewProcessMapping" class="flex-1 relative hidden">
+        <div class="absolute top-4 left-1/2 transform -translate-x-1/2 bg-white rounded-lg p-4 shadow-lg z-10 text-center">
+          <div class="text-sm font-medium mb-1 text-slate-500 uppercase tracking-wider">Process Mapping</div>
+          <div id="mappingProcessName" class="text-lg font-bold text-slate-900">Select a process to model its internal BPMN flow</div>
+        </div>
+        <div id="processMappingCanvasWrapper" class="absolute inset-0 grid-bg"></div>
+      </section>
+    </main>
+
+    <!-- Inspector -->
+    <aside class="w-80 bg-white border-l border-slate-200 p-4">
+      <div class="font-semibold mb-3">Inspector</div>
+      <div id="inspectorPanel" class="text-sm text-slate-700 space-y-2">
+        <div class="text-slate-500">Select an item to edit properties.</div>
+      </div>
+    </aside>
+  </div>
+
+  <template id="contextMenuTpl">
+    <div class="context-menu shadow-lg">
+      <button data-action="rename">Rename</button>
+      <button data-action="change-dept">Change Department…</button>
+      <button data-action="delete" class="text-rose-600">Delete</button>
+    </div>
+  </template>
+
+  <!-- Edit Modal -->
+  <div id="editModal" class="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 hidden">
+    <div class="bg-white rounded-lg p-6 w-96">
+      <h3 class="text-lg font-semibold mb-4" id="editModalTitle">Edit Item</h3>
+      <div id="editModalContent"></div>
+      <div class="flex gap-2 mt-4">
+        <button id="editModalSave" class="px-4 py-2 bg-blue-600 text-white rounded-lg">Save</button>
+        <button id="editModalCancel" class="px-4 py-2 bg-slate-200 rounded-lg">Cancel</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Process Selection Modal -->
+  <div id="processSelectionModal" class="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 hidden">
+    <div class="bg-white rounded-lg p-6 w-96 max-h-96 overflow-y-auto">
+      <h3 class="text-lg font-semibold mb-4">Select Process to Map</h3>
+      <div id="processSelectionList" class="space-y-2"></div>
+      <div class="flex gap-2 mt-4">
+        <button id="processSelectionCancel" class="px-4 py-2 bg-slate-200 rounded-lg">Cancel</button>
+      </div>
+    </div>
+  </div>
+
+  <script type="module">
+    // --- Utilities ---
+    const $ = (sel, el=document) => el.querySelector(sel);
+    const $$ = (sel, el=document) => Array.from(el.querySelectorAll(sel));
+    const uid = () => (crypto?.randomUUID?.() || 'id_'+Math.random().toString(36).slice(2));
+    const STORAGE_KEY = 'processTreeMapper_v3';
+    const GRID = 20;
+
+    // --- State ---
+    let state = {
+      departments: [], // nested tree
+      processes: [],   // flat list {id, name, deptId, description, bpmn: {nodes: [], links: []}}
+      processRelationships: [], // {id, from, to, label} - relationships between processes
+      view: { zoom: 1, panX: 0, panY: 0 },
+      relationshipsView: { zoom: 1, panX: 0, panY: 0 },
+      ui: { snap: true, showGrid: true, activeDept: null, currentTab: 'hierarchy', selectedProcess: null }
+    };
+
+    // --- Persistence ---
+    function save() { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); }
+    function load() {
+      const raw = localStorage.getItem(STORAGE_KEY);
+      if (raw) {
+        try { 
+          state = JSON.parse(raw);
+          // Migrate old data structure
+          if (state.links && !state.processRelationships) {
+            state.processRelationships = state.links;
+            delete state.links;
+          }
+          // Ensure processes have bpmn structure
+          state.processes?.forEach(p => {
+            if (!p.bpmn) p.bpmn = { nodes: [], links: [] };
+          });
+        }
+        catch(e){ console.warn('Load failed, using defaults', e); initDefaults(); }
+      } else initDefaults();
+      // defensive defaults
+      state.view ||= { zoom: 1, panX: 0, panY: 0 };
+      state.relationshipsView ||= { zoom: 1, panX: 0, panY: 0 };
+      state.ui ||= { snap: true, showGrid: true, activeDept: state.departments?.[0]?.id || null, currentTab: 'hierarchy', selectedProcess: null };
+      state.processRelationships ||= [];
+      // ensure relationships have labels
+      state.processRelationships?.forEach(l => { if (!l.label) l.label = ''; });
+    }
+
+    function initDefaults(){
+      const ceoId = uid();
+      state = {
+        departments: [{ id: ceoId, name: 'CEO', expanded: true, children: [] }],
+        processes: [], 
+        processRelationships: [],
+        view: { zoom: 1, panX: 200, panY: 120 },
+        relationshipsView: { zoom: 1, panX: 200, panY: 120 },
+        ui: { snap: true, showGrid: true, activeDept: ceoId, currentTab: 'hierarchy', selectedProcess: null }
+      };
+    }
+
+    // --- Department helpers ---
+    function findDeptById(id, list=state.departments){
+      for (const d of list){ if (d.id===id) return d; const f=findDeptById(id, d.children||[]); if (f) return f; }
+      return null;
+    }
+    function forEachDept(fn, list=state.departments, parent=null, level=0){
+      list.forEach(d=>{ fn(d, parent, level); if(d.children?.length) forEachDept(fn, d.children, d, level+1); });
+    }
+
+    function getDeptLevel(deptId) {
+      let level = 0;
+      function findLevel(list, currentLevel) {
+        for (const d of list) {
+          if (d.id === deptId) {
+            level = currentLevel;
+            return true;
+          }
+          if (d.children?.length && findLevel(d.children, currentLevel + 1)) {
+            return true;
+          }
+        }
+        return false;
+      }
+      findLevel(state.departments, 0);
+      return level;
+    }
+
+    function getDeptColor(deptId) {
+      const level = getDeptLevel(deptId) % 5;
+      const colors = ['#1f2937', '#3b82f6', '#10b981', '#f59e0b', '#ef4444'];
+      return colors[level];
+    }
+
+    // --- UI: Tabs ---
+    const tabHierarchy = $('#tabHierarchy');
+    const tabRelationships = $('#tabRelationships');
+    const tabProcessMapping = $('#tabProcessMapping');
+    const viewHierarchy = $('#viewHierarchy');
+    const viewRelationships = $('#viewRelationships');
+    const viewProcessMapping = $('#viewProcessMapping');
+    const paletteSection = $('#paletteSection');
+    const processMappingSection = $('#processMappingSection');
+
+    function switchTab(tab) {
+      // Reset all tabs
+      [tabHierarchy, tabRelationships, tabProcessMapping].forEach(t => t.classList.remove('bg-white', 'shadow'));
+      [viewHierarchy, viewRelationships, viewProcessMapping].forEach(v => v.classList.add('hidden'));
+      paletteSection.classList.add('hidden');
+      processMappingSection.classList.add('hidden');
+
+      // Activate selected tab
+      if (tab === 'hierarchy') {
+        tabHierarchy.classList.add('bg-white', 'shadow');
+        viewHierarchy.classList.remove('hidden');
+        renderHierarchyVisualization();
+      } else if (tab === 'relationships') {
+        tabRelationships.classList.add('bg-white', 'shadow');
+        viewRelationships.classList.remove('hidden');
+        renderRelationshipsCanvas();
+      } else if (tab === 'processMapping') {
+        tabProcessMapping.classList.add('bg-white', 'shadow');
+        viewProcessMapping.classList.remove('hidden');
+        paletteSection.classList.remove('hidden');
+        processMappingSection.classList.remove('hidden');
+        renderProcessMappingCanvas();
+        updateSelectedProcessInfo();
+      }
+      
+      state.ui.currentTab = tab;
+      save();
+    }
+
+    tabHierarchy.addEventListener('click', () => switchTab('hierarchy'));
+    tabRelationships.addEventListener('click', () => switchTab('relationships'));
+    tabProcessMapping.addEventListener('click', () => switchTab('processMapping'));
+
+    // --- Sidebar: Actions ---
+    $('#newBtn').addEventListener('click', ()=>{ if(confirm('Start a new map? This will clear current data.')){ initDefaults(); save(); renderAll(); }});
+    $('#exportBtn').addEventListener('click', ()=>{
+      const blob = new Blob([JSON.stringify(state,null,2)], {type:'application/json'});
+      const link = document.createElement('a'); link.href = URL.createObjectURL(blob); link.download = 'process-tree.json'; link.click(); URL.revokeObjectURL(link.href);
+    });
+    
+    $('#exportImageBtn').addEventListener('click', () => {
+      if (state.ui.currentTab === 'processMapping' && processMappingSvg) {
+        exportProcessMappingAsImage();
+      } else if (state.ui.currentTab === 'relationships' && relationshipsSvg) {
+        exportRelationshipsAsImage();
+      } else if (state.ui.currentTab === 'hierarchy') {
+        exportHierarchyAsImage();
+      } else {
+        alert('Please select a tab with content to export as image.');
+      }
+    });
+
+    function exportProcessMappingAsImage() {
+      if (!processMappingSvg) return;
+      
+      const selectedProcess = state.processes.find(p => p.id === state.ui.selectedProcess);
+      if (!selectedProcess || selectedProcess.bpmn.nodes.length === 0) {
+        alert('No process content to export. Please add BPMN elements first.');
+        return;
+      }
+      
+      // Calculate bounding box of all elements
+      const nodes = selectedProcess.bpmn.nodes;
+      const minX = Math.min(...nodes.map(n => n.x));
+      const minY = Math.min(...nodes.map(n => n.y));
+      const maxX = Math.max(...nodes.map(n => n.x + (n.w || 160)));
+      const maxY = Math.max(...nodes.map(n => n.y + (n.h || 64)));
+      
+      const padding = 100;
+      const width = maxX - minX + padding * 2;
+      const height = maxY - minY + padding * 2;
+      
+      // Create a temporary SVG for export
+      const exportSvg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+      exportSvg.setAttribute('width', width);
+      exportSvg.setAttribute('height', height);
+      exportSvg.setAttribute('viewBox', `${minX - padding} ${minY - padding} ${width} ${height}`);
+      exportSvg.style.backgroundColor = 'white';
+      
+      // Clone the content
+      const gClone = processMappingGWorld.cloneNode(true);
+      gClone.removeAttribute('transform'); // Remove zoom/pan transform
+      exportSvg.appendChild(gClone);
+      
+      // Add process name title
+      const title = document.createElementNS('http://www.w3.org/2000/svg', 'text');
+      title.setAttribute('x', minX + width/2 - padding);
+      title.setAttribute('y', minY - padding/2);
+      title.setAttribute('text-anchor', 'middle');
+      title.style.fontSize = '18px';
+      title.style.fontWeight = 'bold';
+      title.style.fill = '#1f2937';
+      title.textContent = selectedProcess.name;
+      exportSvg.appendChild(title);
+      
+      exportSvgAsImage(exportSvg, `${selectedProcess.name.replace(/[^a-zA-Z0-9]/g, '_')}-process-mapping.png`);
+    }
+    
+    function exportRelationshipsAsImage() {
+      if (!relationshipsSvg || state.processes.length === 0) {
+        alert('No process relationships to export.');
+        return;
+      }
+      
+      // Calculate bounding box
+      const positions = state.processes.map(p => p.layoutPosition).filter(p => p);
+      if (positions.length === 0) {
+        alert('No process layout data available.');
+        return;
+      }
+      
+      const minX = Math.min(...positions.map(p => p.x)) - 150;
+      const minY = Math.min(...positions.map(p => p.y)) - 100;
+      const maxX = Math.max(...positions.map(p => p.x)) + 150;
+      const maxY = Math.max(...positions.map(p => p.y)) + 100;
+      
+      const padding = 50;
+      const width = maxX - minX + padding * 2;
+      const height = maxY - minY + padding * 2;
+      
+      const exportSvg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+      exportSvg.setAttribute('width', width);
+      exportSvg.setAttribute('height', height);
+      exportSvg.setAttribute('viewBox', `${minX - padding} ${minY - padding} ${width} ${height}`);
+      exportSvg.style.backgroundColor = 'white';
+      
+      const gClone = relationshipsGWorld.cloneNode(true);
+      gClone.removeAttribute('transform');
+      exportSvg.appendChild(gClone);
+      
+      exportSvgAsImage(exportSvg, 'process-relationships.png');
+    }
+    
+    function exportHierarchyAsImage() {
+      const hierarchyDiv = $('#hierarchyVisualization');
+      if (!hierarchyDiv || hierarchyDiv.children.length === 0) {
+        alert('No hierarchy content to export.');
+        return;
+      }
+      
+      // Use html2canvas-like approach with DOM to canvas
+      const rect = hierarchyDiv.getBoundingClientRect();
+      const canvas = document.createElement('canvas');
+      const ctx = canvas.getContext('2d');
+      
+      // Set canvas size with scale factor for high quality
+      const scale = 2;
+      canvas.width = rect.width * scale;
+      canvas.height = rect.height * scale;
+      ctx.scale(scale, scale);
+      
+      // Fill white background
+      ctx.fillStyle = 'white';
+      ctx.fillRect(0, 0, rect.width, rect.height);
+      
+      // Since we can't easily convert DOM to canvas without external libs,
+      // let's capture the hierarchy in SVG format instead
+      exportHierarchyAsSvg();
+    }
+    
+    function exportHierarchyAsSvg() {
+      const hierarchyDiv = $('#hierarchyVisualization');
+      const rect = hierarchyDiv.getBoundingClientRect();
+      
+      const exportSvg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+      exportSvg.setAttribute('width', rect.width);
+      exportSvg.setAttribute('height', rect.height);
+      exportSvg.style.backgroundColor = 'white';
+      
+      // Add a simple representation
+      const text = document.createElementNS('http://www.w3.org/2000/svg', 'text');
+      text.setAttribute('x', '20');
+      text.setAttribute('y', '30');
+      text.style.fontSize = '16px';
+      text.style.fontWeight = 'bold';
+      text.textContent = 'Organizational Hierarchy';
+      exportSvg.appendChild(text);
+      
+      // Add note about DOM export limitation
+      const note = document.createElementNS('http://www.w3.org/2000/svg', 'text');
+      note.setAttribute('x', '20');
+      note.setAttribute('y', '60');
+      note.style.fontSize = '12px';
+      note.style.fill = '#666';
+      note.textContent = 'Use Process Mapping or Process Relationships tabs for full SVG export';
+      exportSvg.appendChild(note);
+      
+      exportSvgAsImage(exportSvg, 'organizational-hierarchy.png');
+    }
+    
+    function exportSvgAsImage(svgElement, filename) {
+      const svgData = new XMLSerializer().serializeToString(svgElement);
+      const canvas = document.createElement('canvas');
+      const ctx = canvas.getContext('2d');
+      const img = new Image();
+      
+      // Use SVG dimensions
+      const width = parseInt(svgElement.getAttribute('width')) || 800;
+      const height = parseInt(svgElement.getAttribute('height')) || 600;
+      
+      canvas.width = width;
+      canvas.height = height;
+      
+      img.onload = function() {
+        ctx.fillStyle = 'white';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        ctx.drawImage(img, 0, 0);
+        
+        const link = document.createElement('a');
+        link.download = filename;
+        link.href = canvas.toDataURL('image/png');
+        link.click();
+      };
+      
+      img.onerror = function() {
+        alert('Failed to export image. Please try again.');
+      };
+      
+      const svgBlob = new Blob([svgData], {type: 'image/svg+xml;charset=utf-8'});
+      const url = URL.createObjectURL(svgBlob);
+      img.src = url;
+      
+      // Cleanup
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    }
+
+    $('#importInput').addEventListener('change', (e)=>{
+      const file = e.target.files?.[0]; if (!file) return;
+      const reader = new FileReader(); reader.onload = ()=>{ try { state = JSON.parse(reader.result); save(); renderAll(); } catch(err){ alert('Invalid file.'); } }; reader.readAsText(file);
+      e.target.value = '';
+    });
+
+    // --- Process Selection ---
+    $('#selectProcessBtn').addEventListener('click', openProcessSelectionModal);
+
+    function openProcessSelectionModal() {
+      const modal = $('#processSelectionModal');
+      const list = $('#processSelectionList');
+      
+      list.innerHTML = '';
+      
+      if (state.processes.length === 0) {
+        list.innerHTML = '<div class="text-slate-500">No processes available. Create processes in the Hierarchy tab first.</div>';
+      } else {
+        state.processes.forEach(process => {
+          const dept = findDeptById(process.deptId);
+          const item = document.createElement('div');
+          item.className = 'p-3 border rounded-lg cursor-pointer hover:bg-slate-50';
+          item.innerHTML = `
+            <div class="font-medium">${process.name}</div>
+            <div class="text-xs text-slate-500">${dept?.name || 'Unknown Department'}</div>
+          `;
+          item.addEventListener('click', () => {
+            selectProcessForMapping(process.id);
+            modal.classList.add('hidden');
+          });
+          list.appendChild(item);
+        });
+      }
+      
+      modal.classList.remove('hidden');
+    }
+
+    $('#processSelectionCancel').addEventListener('click', () => {
+      $('#processSelectionModal').classList.add('hidden');
+    });
+
+    function selectProcessForMapping(processId) {
+      state.ui.selectedProcess = processId;
+      save();
+      updateSelectedProcessInfo();
+      renderProcessMappingCanvas();
+    }
+
+    function updateSelectedProcessInfo() {
+      const info = $('#selectedProcessInfo');
+      const processName = $('#mappingProcessName');
+      
+      if (state.ui.selectedProcess) {
+        const process = state.processes.find(p => p.id === state.ui.selectedProcess);
+        const dept = findDeptById(process?.deptId);
+        if (process) {
+          info.textContent = `${process.name} (${dept?.name || 'Unknown'})`;
+          processName.textContent = `Modeling: ${process.name}`;
+        } else {
+          state.ui.selectedProcess = null;
+          info.textContent = 'No process selected';
+          processName.textContent = 'Select a process to model its internal BPMN flow';
+        }
+      } else {
+        info.textContent = 'No process selected';
+        processName.textContent = 'Select a process to model its internal BPMN flow';
+      }
+    }
+
+    // --- Tree Rendering (sidebar compact) ---
+    function renderTreeSidebar(){
+      const container = $('#treeContainer');
+      container.innerHTML = '';
+      const ul = document.createElement('ul'); ul.className='space-y-1'; container.appendChild(ul);
+      function node(dept, level = 0){
+        const li = document.createElement('li');
+        const deptColor = getDeptColor(dept.id);
+        const processes = state.processes.filter(p => p.deptId === dept.id);
+        
+        li.innerHTML = `
+          <div class="group flex items-center gap-2 dept-level-${level % 5}" style="border-left: 3px solid ${deptColor}; padding-left: 8px;">
+            <button class="toggle text-xs text-slate-500 w-6">${dept.expanded?'▾':'▸'}</button>
+            <div class="flex-1 truncate font-medium">${dept.name}</div>
+            ${processes.length > 0 ? `<span class="text-xs bg-blue-100 text-blue-800 px-2 py-0.5 rounded">${processes.length}</span>` : ''}
+            <button class="px-2 py-0.5 text-xs rounded bg-slate-100 add-process opacity-0 group-hover:opacity-100">+ Process</button>
+            <button class="px-2 py-0.5 text-xs rounded bg-slate-100 add-dept opacity-0 group-hover:opacity-100">+ Dept</button>
+            <button class="px-1 py-0.5 text-xs rounded bg-red-100 text-red-600 delete-dept opacity-0 group-hover:opacity-100" title="Delete Department">🗑</button>
+          </div>`;
+        const toggle = $('.toggle', li);
+        toggle.addEventListener('click', ()=>{ dept.expanded=!dept.expanded; save(); renderAll(); });
+        $('.add-dept', li).addEventListener('click', ()=>{
+          const name = prompt('Department name?','New Department');
+          if (name) {
+            dept.children ||= []; 
+            dept.children.push({ id: uid(), name, expanded:true, children: [] });
+            save(); renderAll();
+          }
+        });
+        $('.delete-dept', li).addEventListener('click', ()=>{
+          if(confirm(`Delete department "${dept.name}" and all its sub-departments and processes?`)){
+            if(deleteDept(dept.id)){ save(); renderAll(); }
+          }
+        });
+        $('.add-process', li).addEventListener('click', ()=>{
+          const name = prompt('Process name?','New Process');
+          if (name) {
+            const newProcess = { 
+              id: uid(), 
+              name, 
+              deptId: dept.id, 
+              description: '', 
+              bpmn: { nodes: [], links: [] } 
+            };
+            state.processes.push(newProcess);
+            save(); renderAll();
+          }
+        });
+        ul.appendChild(li);
+        if (dept.expanded){
+          const inner = document.createElement('div'); inner.className='ml-6 mt-1 mb-2 space-y-1'; li.appendChild(inner);
+          // processes under this dept
+          processes.forEach(p=>{
+            const row = document.createElement('div'); row.className='flex items-center gap-2 text-slate-700 group';
+            row.innerHTML = `<span class="process-indicator process-task"></span><button class="underline decoration-dotted flex-1 text-left">${p.name}</button><button class="px-1 py-0.5 text-xs rounded bg-red-100 text-red-600 delete-process opacity-0 group-hover:opacity-100" title="Delete Process">🗑</button>`;
+            $('button',row).addEventListener('click', ()=>{ 
+              selectProcessForMapping(p.id); 
+              switchTab('processMapping'); 
+            });
+            $('.delete-process',row).addEventListener('click', (e)=>{
+              e.stopPropagation();
+              if(confirm(`Delete process "${p.name}"?`)){
+                deleteProcess(p.id); save(); renderAll();
+              }
+            });
+            inner.appendChild(row);
+          });
+          // child departments
+          const kids = document.createElement('div'); kids.className='space-y-1'; inner.appendChild(kids);
+          dept.children?.forEach(cd=> kids.appendChild(node(cd, level + 1)) );
+        }
+        return li;
+      }
+      state.departments.forEach(d => ul.appendChild(node(d)));
+    }
+
+    // --- Hierarchy Visualization ---
+    function renderHierarchyVisualization() {
+      const container = $('#hierarchyVisualization');
+      container.innerHTML = '';
+      
+      function renderDeptNode(dept, level = 0) {
+        const deptDiv = document.createElement('div');
+        deptDiv.className = `hierarchy-node dept-level-${level % 5}`;
+        deptDiv.style.marginLeft = `${level * 40}px`;
+        deptDiv.style.borderColor = getDeptColor(dept.id);
+        
+        const processes = state.processes.filter(p => p.deptId === dept.id);
+        
+        // Controls container
+        const controlsDiv = document.createElement('div');
+        controlsDiv.className = 'absolute top-2 right-2 flex gap-1 opacity-0 group-hover:opacity-100';
+        
+        // Delete button
+        const deleteBtn = document.createElement('button');
+        deleteBtn.className = 'w-6 h-6 rounded bg-red-100 text-red-600 text-xs hover:bg-red-200';
+        deleteBtn.innerHTML = '🗑';
+        deleteBtn.title = 'Delete Department';
+        deleteBtn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          if(confirm(`Delete department "${dept.name}" and all its sub-departments and processes?`)){
+            if(deleteDept(dept.id)){ save(); renderHierarchyVisualization(); }
+          }
+        });
+        controlsDiv.appendChild(deleteBtn);
+        
+        // Collapse/expand button
+        const expandBtn = document.createElement('button');
+        expandBtn.className = 'w-6 h-6 rounded bg-slate-100 text-xs hover:bg-slate-200';
+        expandBtn.textContent = dept.expanded ? '−' : '+';
+        expandBtn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          dept.expanded = !dept.expanded;
+          save();
+          renderHierarchyVisualization();
+        });
+        controlsDiv.appendChild(expandBtn);
+        
+        deptDiv.className += ' group';
+        deptDiv.appendChild(controlsDiv);
+        
+        const header = document.createElement('div');
+        header.className = 'font-semibold text-lg mb-2';
+        header.textContent = dept.name;
+        deptDiv.appendChild(header);
+        
+        if (processes.length > 0) {
+          const processesDiv = document.createElement('div');
+          processesDiv.className = 'hierarchy-processes';
+          
+          processes.forEach(process => {
+            const processSpan = document.createElement('span');
+            processSpan.className = `hierarchy-process-badge ${state.ui.selectedProcess === process.id ? 'selected' : ''}`;
+            processSpan.innerHTML = `<span class="process-indicator process-task"></span>${process.name}`;
+            processSpan.addEventListener('click', (e) => {
+              e.stopPropagation();
+              selectProcessForMapping(process.id);
+              switchTab('processMapping');
+            });
+            processesDiv.appendChild(processSpan);
+          });
+          
+          deptDiv.appendChild(processesDiv);
+        }
+        
+        container.appendChild(deptDiv);
+        
+        if (dept.expanded && dept.children?.length) {
+          dept.children.forEach(child => renderDeptNode(child, level + 1));
+        }
+      }
+      
+      state.departments.forEach(dept => renderDeptNode(dept));
+    }
+
+    // --- Process Relationships Canvas ---
+    let relationshipsSvg, relationshipsGWorld, relationshipsGNodes, relationshipsGLinks, relationshipsSelection = {};
+    let relationshipsDrag = null;
+
+    function renderRelationshipsCanvas() {
+      const wrapper = $('#relationshipsCanvasWrapper');
+      
+      if (!relationshipsSvg) {
+        createRelationshipsSvg();
+      } else {
+        relationshipsGNodes.innerHTML = '';
+        relationshipsGLinks.innerHTML = '';
+        updateRelationshipsWorldTransform();
+      }
+
+      // Position processes in a grid-like layout
+      const processesPerRow = Math.ceil(Math.sqrt(state.processes.length));
+      state.processes.forEach((process, index) => {
+        if (!process.layoutPosition) {
+          const row = Math.floor(index / processesPerRow);
+          const col = index % processesPerRow;
+          process.layoutPosition = {
+            x: col * 300 + 150,
+            y: row * 200 + 100
+          };
+        }
+      });
+
+      // Render process relationship links
+      for(const rel of state.processRelationships) {
+        const fromProcess = state.processes.find(p => p.id === rel.from);
+        const toProcess = state.processes.find(p => p.id === rel.to);
+        if (!fromProcess || !toProcess) continue;
+
+        const line = document.createElementNS('http://www.w3.org/2000/svg','line');
+        line.setAttribute('x1', fromProcess.layoutPosition.x);
+        line.setAttribute('y1', fromProcess.layoutPosition.y);
+        line.setAttribute('x2', toProcess.layoutPosition.x);
+        line.setAttribute('y2', toProcess.layoutPosition.y);
+        line.setAttribute('stroke', '#334155');
+        line.setAttribute('stroke-width', '2');
+        line.setAttribute('marker-end', 'url(#relationshipArrow)');
+        line.dataset.id = rel.id;
+        line.classList.add('relationship-link');
+        line.addEventListener('click', () => selectRelationshipLink(rel.id));
+        line.addEventListener('contextmenu', (e) => {
+          e.preventDefault();
+          openRelationshipLinkContextMenu(e.clientX, e.clientY, rel.id);
+        });
+        relationshipsGLinks.appendChild(line);
+
+        // Add label if exists
+        if (rel.label) {
+          const midX = (fromProcess.layoutPosition.x + toProcess.layoutPosition.x) / 2;
+          const midY = (fromProcess.layoutPosition.y + toProcess.layoutPosition.y) / 2;
+          const label = document.createElementNS('http://www.w3.org/2000/svg','text');
+          label.setAttribute('x', midX);
+          label.setAttribute('y', midY - 5);
+          label.setAttribute('text-anchor', 'middle');
+          label.setAttribute('class', 'select-none');
+          label.dataset.linkId = rel.id;
+          label.style.fontSize = '12px';
+          label.style.fill = '#475569';
+          label.textContent = rel.label;
+          relationshipsGLinks.appendChild(label);
+        }
+      }
+
+      // Render process nodes
+      state.processes.forEach(process => {
+        const dept = findDeptById(process.deptId);
+        const g = document.createElementNS('http://www.w3.org/2000/svg','g');
+        g.setAttribute('transform', `translate(${process.layoutPosition.x - 100}, ${process.layoutPosition.y - 40})`);
+        g.dataset.id = process.id;
+        g.classList.add('relationship-process-node');
+
+        // Background rectangle
+        const rect = document.createElementNS('http://www.w3.org/2000/svg','rect');
+        rect.setAttribute('width', '200');
+        rect.setAttribute('height', '80');
+        rect.setAttribute('rx', '12');
+        rect.setAttribute('fill', 'white');
+        rect.setAttribute('stroke', getDeptColor(process.deptId));
+        rect.setAttribute('stroke-width', '2');
+        g.appendChild(rect);
+
+        // Process name
+        const processLabel = document.createElementNS('http://www.w3.org/2000/svg','text');
+        processLabel.setAttribute('x', '100');
+        processLabel.setAttribute('y', '30');
+        processLabel.setAttribute('text-anchor', 'middle');
+        processLabel.setAttribute('class', 'select-none');
+        processLabel.style.fontSize = '14px';
+        processLabel.style.fontWeight = 'bold';
+        processLabel.textContent = process.name;
+        g.appendChild(processLabel);
+
+        // Department name
+        const deptLabel = document.createElementNS('http://www.w3.org/2000/svg','text');
+        deptLabel.setAttribute('x', '100');
+        deptLabel.setAttribute('y', '50');
+        deptLabel.setAttribute('text-anchor', 'middle');
+        deptLabel.setAttribute('class', 'select-none');
+        deptLabel.style.fontSize = '11px';
+        deptLabel.style.fill = getDeptColor(process.deptId);
+        deptLabel.style.fontStyle = 'italic';
+        deptLabel.textContent = dept?.name || 'Unknown Dept';
+        g.appendChild(deptLabel);
+
+        // Connection handles
+        const leftHandle = document.createElementNS('http://www.w3.org/2000/svg','circle');
+        leftHandle.setAttribute('cx', '0');
+        leftHandle.setAttribute('cy', '40');
+        leftHandle.setAttribute('r', '6');
+        leftHandle.setAttribute('fill', '#0ea5e9');
+        leftHandle.setAttribute('opacity', '0');
+        leftHandle.classList.add('connection-handle');
+        g.appendChild(leftHandle);
+
+        const rightHandle = document.createElementNS('http://www.w3.org/2000/svg','circle');
+        rightHandle.setAttribute('cx', '200');
+        rightHandle.setAttribute('cy', '40');
+        rightHandle.setAttribute('r', '6');
+        rightHandle.setAttribute('fill', '#0ea5e9');
+        rightHandle.setAttribute('opacity', '0');
+        rightHandle.classList.add('connection-handle');
+        g.appendChild(rightHandle);
+
+        // Event listeners
+        g.addEventListener('mouseenter', () => {
+          leftHandle.setAttribute('opacity', '1');
+          rightHandle.setAttribute('opacity', '1');
+        });
+        g.addEventListener('mouseleave', () => {
+          leftHandle.setAttribute('opacity', '0');
+          rightHandle.setAttribute('opacity', '0');
+        });
+
+        g.addEventListener('mousedown', (e) => {
+          if (e.target === rightHandle) {
+            startRelationshipConnect(process.id, e);
+          } else {
+            startDragRelationshipNode(process.id, e);
+          }
+        });
+
+        g.addEventListener('click', () => selectRelationshipProcess(process.id));
+        g.addEventListener('contextmenu', (e) => {
+          e.preventDefault();
+          openRelationshipProcessContextMenu(e.clientX, e.clientY, process.id);
+        });
+
+        relationshipsGNodes.appendChild(g);
+      });
+    }
+
+    function createRelationshipsSvg() {
+      const wrapper = $('#relationshipsCanvasWrapper');
+      wrapper.innerHTML = '';
+      
+      relationshipsSvg = document.createElementNS('http://www.w3.org/2000/svg','svg');
+      relationshipsSvg.setAttribute('class','absolute inset-0 w-full h-full');
+      relationshipsSvg.style.touchAction='none';
+      wrapper.appendChild(relationshipsSvg);
+
+      const defs = document.createElementNS('http://www.w3.org/2000/svg','defs');
+      defs.innerHTML = `
+        <marker id="relationshipArrow" markerWidth="10" markerHeight="10" refX="9" refY="5" orient="auto" markerUnits="strokeWidth">
+          <path d="M0,0 L0,10 L10,5 z" fill="#334155"></path>
+        </marker>`;
+      relationshipsSvg.appendChild(defs);
+
+      relationshipsGWorld = document.createElementNS('http://www.w3.org/2000/svg','g'); 
+      relationshipsSvg.appendChild(relationshipsGWorld);
+      relationshipsGLinks = document.createElementNS('http://www.w3.org/2000/svg','g'); 
+      relationshipsGWorld.appendChild(relationshipsGLinks);
+      relationshipsGNodes = document.createElementNS('http://www.w3.org/2000/svg','g'); 
+      relationshipsGWorld.appendChild(relationshipsGNodes);
+
+      updateRelationshipsWorldTransform();
+
+      relationshipsSvg.addEventListener('wheel', onRelationshipsWheel, {passive:false});
+      relationshipsSvg.addEventListener('pointerdown', onRelationshipsPointerDown);
+      relationshipsSvg.addEventListener('pointermove', onRelationshipsPointerMove);
+      relationshipsSvg.addEventListener('pointerup', onRelationshipsPointerUp);
+      relationshipsSvg.addEventListener('contextmenu', e=>e.preventDefault());
+      relationshipsSvg.addEventListener('dblclick', onRelationshipsDoubleClick);
+    }
+
+    function updateRelationshipsWorldTransform() {
+      const {zoom, panX, panY} = state.relationshipsView;
+      relationshipsGWorld.setAttribute('transform', `translate(${panX},${panY}) scale(${zoom})`);
+    }
+
+    function relationshipsWorldToSvgPoint(clientX, clientY) {
+      const pt = relationshipsSvg.createSVGPoint(); 
+      pt.x = clientX; 
+      pt.y = clientY; 
+      const ctm = relationshipsGWorld.getScreenCTM().inverse(); 
+      return pt.matrixTransform(ctm);
+    }
+
+    function onRelationshipsWheel(e) {
+      if (!e.ctrlKey) return;
+      e.preventDefault();
+      const prev = state.relationshipsView.zoom; 
+      const factor = e.deltaY < 0 ? 1.1 : 0.9; 
+      const next = Math.min(3, Math.max(0.3, prev * factor));
+      const p = relationshipsWorldToSvgPoint(e.clientX, e.clientY);
+      state.relationshipsView.panX = p.x - (p.x - state.relationshipsView.panX) * (next/prev);
+      state.relationshipsView.panY = p.y - (p.y - state.relationshipsView.panY) * (next/prev);
+      state.relationshipsView.zoom = next; 
+      save(); 
+      updateRelationshipsWorldTransform();
+    }
+
+    function onRelationshipsPointerDown(e) {
+      const target = e.target;
+      const isBg = target === relationshipsSvg || target === relationshipsGWorld;
+      if ((e.button === 1) || (e.button === 0 && e.shiftKey) || isBg) {
+        relationshipsDrag = { 
+          type: 'pan', 
+          startX: e.clientX, 
+          startY: e.clientY, 
+          baseX: state.relationshipsView.panX, 
+          baseY: state.relationshipsView.panY 
+        };
+        relationshipsSvg.setPointerCapture(e.pointerId);
+      }
+    }
+
+    function onRelationshipsPointerMove(e) {
+      if (!relationshipsDrag) return;
+      if (relationshipsDrag.type === 'pan') {
+        const dx = e.clientX - relationshipsDrag.startX;
+        const dy = e.clientY - relationshipsDrag.startY;
+        state.relationshipsView.panX = relationshipsDrag.baseX + dx;
+        state.relationshipsView.panY = relationshipsDrag.baseY + dy;
+        updateRelationshipsWorldTransform();
+      } else if (relationshipsDrag.type === 'connect') {
+        const w = relationshipsWorldToSvgPoint(e.clientX, e.clientY);
+        relationshipsDrag.tempLine.setAttribute('x2', w.x);
+        relationshipsDrag.tempLine.setAttribute('y2', w.y);
+      } else if (relationshipsDrag.type === 'node') {
+        const w = relationshipsWorldToSvgPoint(e.clientX, e.clientY);
+        const dx = w.x - relationshipsDrag.startX;
+        const dy = w.y - relationshipsDrag.startY;
+        const process = state.processes.find(p => p.id === relationshipsDrag.processId);
+        if (process) {
+          process.layoutPosition.x = relationshipsDrag.baseX + dx;
+          process.layoutPosition.y = relationshipsDrag.baseY + dy;
+          updateRelationshipNodePosition(relationshipsDrag.processId);
+          updateRelationshipLinksForProcess(relationshipsDrag.processId);
+        }
+      }
+    }
+
+    function onRelationshipsPointerUp(e) {
+      if (relationshipsDrag) {
+        if (relationshipsDrag.type === 'connect') {
+          relationshipsGLinks.removeChild(relationshipsDrag.tempLine);
+          const target = e.target.closest('g.relationship-process-node');
+          if (target) {
+            const toId = target.dataset.id;
+            if (toId && toId !== relationshipsDrag.processId) {
+              const newRel = { id: uid(), from: relationshipsDrag.processId, to: toId, label: '' };
+              state.processRelationships.push(newRel);
+              save();
+              renderRelationshipsCanvas();
+              selectRelationshipLink(newRel.id);
+            }
+          }
+        }
+        relationshipsDrag = null;
+        relationshipsSvg.releasePointerCapture?.(e.pointerId);
+        save();
+      }
+    }
+
+    function onRelationshipsDoubleClick(e) {
+      const linkElement = e.target.closest('line.relationship-link');
+      if (linkElement) {
+        const linkId = linkElement.dataset.id;
+        const link = state.processRelationships.find(l => l.id === linkId);
+        if (link) {
+          openEditModal('relationshipLink', link);
+        }
+      }
+    }
+
+    function startRelationshipConnect(processId, e) {
+      e.stopPropagation();
+      const process = state.processes.find(p => p.id === processId);
+      if (!process) return;
+
+      const line = document.createElementNS('http://www.w3.org/2000/svg','line');
+      const start = { x: process.layoutPosition.x, y: process.layoutPosition.y };
+      const w = relationshipsWorldToSvgPoint(e.clientX, e.clientY);
+      
+      line.setAttribute('x1', start.x);
+      line.setAttribute('y1', start.y);
+      line.setAttribute('x2', w.x);
+      line.setAttribute('y2', w.y);
+      line.setAttribute('stroke', '#94a3b8');
+      line.setAttribute('stroke-width', '2');
+      line.setAttribute('marker-end', 'url(#relationshipArrow)');
+      relationshipsGLinks.appendChild(line);
+
+      relationshipsDrag = { type: 'connect', processId, tempLine: line };
+    }
+
+    function startDragRelationshipNode(processId, e) {
+      const process = state.processes.find(p => p.id === processId);
+      if (!process) return;
+
+      const start = relationshipsWorldToSvgPoint(e.clientX, e.clientY);
+      relationshipsDrag = {
+        type: 'node',
+        processId,
+        startX: start.x,
+        startY: start.y,
+        baseX: process.layoutPosition.x,
+        baseY: process.layoutPosition.y
+      };
+      selectRelationshipProcess(processId);
+      e.stopPropagation();
+    }
+
+    function updateRelationshipNodePosition(processId) {
+      const process = state.processes.find(p => p.id === processId);
+      const g = $(`.relationship-process-node[data-id="${processId}"]`, relationshipsGNodes);
+      if (process && g) {
+        g.setAttribute('transform', `translate(${process.layoutPosition.x - 100}, ${process.layoutPosition.y - 40})`);
+      }
+    }
+
+    function updateRelationshipLinksForProcess(processId) {
+      state.processRelationships.forEach(rel => {
+        if (rel.from === processId || rel.to === processId) {
+          const fromProcess = state.processes.find(p => p.id === rel.from);
+          const toProcess = state.processes.find(p => p.id === rel.to);
+          const line = $(`line.relationship-link[data-id="${rel.id}"]`, relationshipsGLinks);
+          
+          if (fromProcess && toProcess && line) {
+            line.setAttribute('x1', fromProcess.layoutPosition.x);
+            line.setAttribute('y1', fromProcess.layoutPosition.y);
+            line.setAttribute('x2', toProcess.layoutPosition.x);
+            line.setAttribute('y2', toProcess.layoutPosition.y);
+            
+            // Update label position if it exists
+            if (rel.label) {
+              const label = $(`text[data-link-id="${rel.id}"]`, relationshipsGLinks);
+              if (label) {
+                const midX = (fromProcess.layoutPosition.x + toProcess.layoutPosition.x) / 2;
+                const midY = (fromProcess.layoutPosition.y + toProcess.layoutPosition.y) / 2;
+                label.setAttribute('x', midX);
+                label.setAttribute('y', midY - 5);
+              }
+            }
+          }
+        }
+      });
+    }
+
+    function selectRelationshipProcess(processId) {
+      relationshipsSelection = { processId, linkId: null };
+      highlightRelationshipsSelection();
+      renderInspector();
+    }
+
+    function selectRelationshipLink(linkId) {
+      relationshipsSelection = { processId: null, linkId };
+      highlightRelationshipsSelection();
+      renderInspector();
+    }
+
+    function highlightRelationshipsSelection() {
+      $$('.relationship-process-node', relationshipsGNodes).forEach(g => g.classList.remove('selected'));
+      $$('line.relationship-link', relationshipsGLinks).forEach(l => l.classList.remove('link-selected'));
+      
+      if (relationshipsSelection.processId) {
+        const g = $(`.relationship-process-node[data-id="${relationshipsSelection.processId}"]`, relationshipsGNodes);
+        g?.classList.add('selected');
+      }
+      
+      if (relationshipsSelection.linkId) {
+        const l = $(`line.relationship-link[data-id="${relationshipsSelection.linkId}"]`, relationshipsGLinks);
+        l?.classList.add('link-selected');
+      }
+    }
+
+    function openRelationshipProcessContextMenu(x, y, processId) {
+      closeContextMenus();
+      const menu = document.createElement('div');
+      menu.className = 'context-menu';
+      menu.style.left = x + 'px';
+      menu.style.top = y + 'px';
+      menu.innerHTML = `
+        <button data-action="map">Map Process</button>
+        <button data-action="rename">Rename Process</button>
+      `;
+      document.body.appendChild(menu);
+      
+      menu.querySelector('[data-action="map"]').onclick = () => {
+        selectProcessForMapping(processId);
+        switchTab('processMapping');
+        closeContextMenus();
+      };
+      
+      menu.querySelector('[data-action="rename"]').onclick = () => {
+        const process = state.processes.find(p => p.id === processId);
+        const name = prompt('Rename process', process.name);
+        if (name) {
+          process.name = name;
+          save();
+          renderAll();
+        }
+        closeContextMenus();
+      };
+      
+      setTimeout(() => window.addEventListener('pointerdown', closeContextMenus, { once: true }), 0);
+    }
+
+    function openRelationshipLinkContextMenu(x, y, linkId) {
+      closeContextMenus();
+      const menu = document.createElement('div');
+      menu.className = 'context-menu';
+      menu.style.left = x + 'px';
+      menu.style.top = y + 'px';
+      menu.innerHTML = `
+        <button data-action="edit">Edit Label</button>
+        <button data-action="delete" class="text-rose-600">Delete Link</button>
+      `;
+      document.body.appendChild(menu);
+      
+      menu.querySelector('[data-action="edit"]').onclick = () => {
+        const link = state.processRelationships.find(l => l.id === linkId);
+        if (link) {
+          openEditModal('relationshipLink', link);
+        }
+        closeContextMenus();
+      };
+      
+      menu.querySelector('[data-action="delete"]').onclick = () => {
+        state.processRelationships = state.processRelationships.filter(l => l.id !== linkId);
+        save();
+        renderRelationshipsCanvas();
+        renderInspector();
+        closeContextMenus();
+      };
+      
+      setTimeout(() => window.addEventListener('pointerdown', closeContextMenus, { once: true }), 0);
+    }
+
+    // --- Process Mapping Canvas (BPMN Internal Flow) ---
+    let processMappingSvg, processMappingGWorld, processMappingGNodes, processMappingGLinks, processMappingGLabels, processMappingGGuides;
+    let processMappingSelection = {};
+    let processMappingDrag = null;
+
+    function renderProcessMappingCanvas() {
+      const wrapper = $('#processMappingCanvasWrapper');
+      
+      if (!processMappingSvg) {
+        createProcessMappingSvg();
+      } else {
+        processMappingGNodes.innerHTML = '';
+        processMappingGLinks.innerHTML = '';
+        processMappingGLabels.innerHTML = '';
+        processMappingGGuides.innerHTML = '';
+        updateProcessMappingWorldTransform();
+      }
+
+      const selectedProcess = state.ui.selectedProcess ? state.processes.find(p => p.id === state.ui.selectedProcess) : null;
+      if (!selectedProcess) return;
+
+      // Render BPMN links
+      for (const link of selectedProcess.bpmn.links) {
+        const fromNode = selectedProcess.bpmn.nodes.find(n => n.id === link.from);
+        const toNode = selectedProcess.bpmn.nodes.find(n => n.id === link.to);
+        if (!fromNode || !toNode) continue;
+
+        const line = document.createElementNS('http://www.w3.org/2000/svg', 'line');
+        const fromPt = { x: fromNode.x + fromNode.w/2, y: fromNode.y + fromNode.h/2 };
+        const toPt = { x: toNode.x + toNode.w/2, y: toNode.y + toNode.h/2 };
+        
+        line.setAttribute('x1', fromPt.x);
+        line.setAttribute('y1', fromPt.y);
+        line.setAttribute('x2', toPt.x);
+        line.setAttribute('y2', toPt.y);
+        line.setAttribute('stroke', '#334155');
+        line.setAttribute('stroke-width', '2');
+        line.setAttribute('marker-end', 'url(#processMappingArrow)');
+        line.dataset.id = link.id;
+        line.classList.add('bpmn-link');
+        line.addEventListener('click', () => selectProcessMappingLink(link.id));
+        line.addEventListener('contextmenu', (e) => {
+          e.preventDefault();
+          openProcessMappingLinkContextMenu(e.clientX, e.clientY, link.id);
+        });
+        processMappingGLinks.appendChild(line);
+
+        // Add label if exists
+        if (link.label) {
+          const midX = (fromPt.x + toPt.x) / 2;
+          const midY = (fromPt.y + toPt.y) / 2;
+          const label = document.createElementNS('http://www.w3.org/2000/svg', 'text');
+          label.setAttribute('x', midX);
+          label.setAttribute('y', midY - 5);
+          label.setAttribute('text-anchor', 'middle');
+          label.setAttribute('class', 'select-none');
+          label.dataset.linkId = link.id;
+          label.style.fontSize = '10px';
+          label.style.fill = '#475569';
+          label.textContent = link.label;
+          processMappingGLabels.appendChild(label);
+        }
+      }
+
+      // Render BPMN nodes
+      for (const node of selectedProcess.bpmn.nodes) {
+        processMappingGNodes.appendChild(drawBpmnNode(node));
+      }
+    }
+
+    function createProcessMappingSvg() {
+      const wrapper = $('#processMappingCanvasWrapper');
+      wrapper.innerHTML = '<div class="absolute top-4 left-4 bg-white rounded-lg p-3 shadow-lg z-10"><div class="text-sm font-medium mb-1">Process Mapping</div><div id="mappingProcessName" class="text-xs text-slate-600">Select a process to model its internal BPMN flow</div></div>';
+      
+      processMappingSvg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+      processMappingSvg.setAttribute('class', 'absolute inset-0 w-full h-full');
+      processMappingSvg.style.touchAction = 'none';
+      wrapper.appendChild(processMappingSvg);
+
+      const defs = document.createElementNS('http://www.w3.org/2000/svg', 'defs');
+      defs.innerHTML = `
+        <marker id="processMappingArrow" markerWidth="10" markerHeight="10" refX="9" refY="5" orient="auto" markerUnits="strokeWidth">
+          <path d="M0,0 L0,10 L10,5 z" fill="#334155"></path>
+        </marker>`;
+      processMappingSvg.appendChild(defs);
+
+      processMappingGWorld = document.createElementNS('http://www.w3.org/2000/svg', 'g');
+      processMappingSvg.appendChild(processMappingGWorld);
+      processMappingGLinks = document.createElementNS('http://www.w3.org/2000/svg', 'g');
+      processMappingGWorld.appendChild(processMappingGLinks);
+      processMappingGLabels = document.createElementNS('http://www.w3.org/2000/svg', 'g');
+      processMappingGWorld.appendChild(processMappingGLabels);
+      processMappingGNodes = document.createElementNS('http://www.w3.org/2000/svg', 'g');
+      processMappingGWorld.appendChild(processMappingGNodes);
+      processMappingGGuides = document.createElementNS('http://www.w3.org/2000/svg', 'g');
+      processMappingGWorld.appendChild(processMappingGGuides);
+
+      updateProcessMappingWorldTransform();
+
+      processMappingSvg.addEventListener('wheel', onProcessMappingWheel, {passive: false});
+      processMappingSvg.addEventListener('pointerdown', onProcessMappingPointerDown);
+      processMappingSvg.addEventListener('pointermove', onProcessMappingPointerMove);
+      processMappingSvg.addEventListener('pointerup', onProcessMappingPointerUp);
+      processMappingSvg.addEventListener('contextmenu', e => e.preventDefault());
+      processMappingSvg.addEventListener('dblclick', onProcessMappingDoubleClick);
+
+      // Enable drag and drop for BPMN elements
+      processMappingSvg.addEventListener('dragover', e => {
+        e.preventDefault();
+        e.dataTransfer.dropEffect = 'copy';
+      });
+      processMappingSvg.addEventListener('drop', onProcessMappingDrop);
+    }
+
+    function updateProcessMappingWorldTransform() {
+      const {zoom, panX, panY} = state.view;
+      processMappingGWorld.setAttribute('transform', `translate(${panX},${panY}) scale(${zoom})`);
+      $('#zoomLabel').textContent = Math.round(zoom * 100) + '%';
+      $('#processMappingCanvasWrapper').classList.toggle('grid-bg', state.ui.showGrid);
+    }
+
+    function processMappingWorldToSvgPoint(clientX, clientY) {
+      const pt = processMappingSvg.createSVGPoint();
+      pt.x = clientX;
+      pt.y = clientY;
+      const ctm = processMappingGWorld.getScreenCTM().inverse();
+      return pt.matrixTransform(ctm);
+    }
+
+    function onProcessMappingWheel(e) {
+      if (!e.ctrlKey) return;
+      e.preventDefault();
+      const prev = state.view.zoom;
+      const factor = e.deltaY < 0 ? 1.1 : 0.9;
+      const next = Math.min(3, Math.max(0.3, prev * factor));
+      const p = processMappingWorldToSvgPoint(e.clientX, e.clientY);
+      state.view.panX = p.x - (p.x - state.view.panX) * (next/prev);
+      state.view.panY = p.y - (p.y - state.view.panY) * (next/prev);
+      state.view.zoom = next;
+      save();
+      updateProcessMappingWorldTransform();
+    }
+
+    function onProcessMappingPointerDown(e) {
+      const target = e.target;
+      const isBg = target === processMappingSvg || target === processMappingGWorld;
+      if ((e.button === 1) || (e.button === 0 && e.shiftKey) || isBg) {
+        processMappingDrag = {
+          type: 'pan',
+          startX: e.clientX,
+          startY: e.clientY,
+          baseX: state.view.panX,
+          baseY: state.view.panY
+        };
+        processMappingSvg.setPointerCapture(e.pointerId);
+      }
+    }
+
+    function onProcessMappingPointerMove(e) {
+      if (!processMappingDrag) return;
+      if (processMappingDrag.type === 'pan') {
+        const dx = e.clientX - processMappingDrag.startX;
+        const dy = e.clientY - processMappingDrag.startY;
+        state.view.panX = processMappingDrag.baseX + dx;
+        state.view.panY = processMappingDrag.baseY + dy;
+        updateProcessMappingWorldTransform();
+      } else if (processMappingDrag.type === 'connect') {
+        const w = processMappingWorldToSvgPoint(e.clientX, e.clientY);
+        processMappingDrag.tempLine.setAttribute('x2', w.x);
+        processMappingDrag.tempLine.setAttribute('y2', w.y);
+      }
+    }
+
+    function onProcessMappingPointerUp(e) {
+      if (processMappingDrag) {
+        if (processMappingDrag.type === 'connect') {
+          processMappingGLinks.removeChild(processMappingDrag.tempLine);
+          const target = e.target.closest('g.bpmn-node');
+          if (target) {
+            const toId = target.dataset.id;
+            if (toId && toId !== processMappingDrag.nodeId) {
+              const selectedProcess = state.processes.find(p => p.id === state.ui.selectedProcess);
+              if (selectedProcess) {
+                const newLink = { id: uid(), from: processMappingDrag.nodeId, to: toId, label: '' };
+                selectedProcess.bpmn.links.push(newLink);
+                save();
+                renderProcessMappingCanvas();
+                selectProcessMappingLink(newLink.id);
+              }
+            }
+          }
+        }
+        processMappingDrag = null;
+        processMappingSvg.releasePointerCapture?.(e.pointerId);
+        save();
+      }
+    }
+
+    function onProcessMappingDoubleClick(e) {
+      const nodeGroup = e.target.closest('g.bpmn-node');
+      const linkElement = e.target.closest('line.bpmn-link');
+      
+      if (nodeGroup) {
+        const nodeId = nodeGroup.dataset.id;
+        const selectedProcess = state.processes.find(p => p.id === state.ui.selectedProcess);
+        const node = selectedProcess?.bpmn.nodes.find(n => n.id === nodeId);
+        if (node) {
+          openEditModal('bpmnNode', node);
+        }
+      } else if (linkElement) {
+        const linkId = linkElement.dataset.id;
+        const selectedProcess = state.processes.find(p => p.id === state.ui.selectedProcess);
+        const link = selectedProcess?.bpmn.links.find(l => l.id === linkId);
+        if (link) {
+          openEditModal('bpmnLink', link);
+        }
+      }
+    }
+
+    function onProcessMappingDrop(e) {
+      e.preventDefault();
+      const type = e.dataTransfer.getData('text/plain');
+      if (!type || !state.ui.selectedProcess) {
+        console.log('Drop prevented - no type or selected process');
+        return;
+      }
+
+      const selectedProcess = state.processes.find(p => p.id === state.ui.selectedProcess);
+      if (!selectedProcess) {
+        console.log('Drop prevented - process not found');
+        return;
+      }
+
+      const wpt = processMappingWorldToSvgPoint(e.clientX, e.clientY);
+      let x = wpt.x - 80, y = wpt.y - 32;
+      if (state.ui.snap) {
+        x = Math.round(x / GRID) * GRID;
+        y = Math.round(y / GRID) * GRID;
+      }
+
+      const node = {
+        id: uid(),
+        name: type.charAt(0).toUpperCase() + type.slice(1),
+        type,
+        x,
+        y,
+        w: 160,
+        h: 64
+      };
+
+      selectedProcess.bpmn.nodes.push(node);
+      console.log('Node added:', node);
+      save();
+      renderProcessMappingCanvas();
+      selectProcessMappingNode(node.id);
+    }
+
+    function drawBpmnNode(node) {
+      const g = document.createElementNS('http://www.w3.org/2000/svg', 'g');
+      g.setAttribute('transform', `translate(${node.x},${node.y})`);
+      g.dataset.id = node.id;
+      g.classList.add('bpmn-node');
+
+      // Shape based on type
+      let shape;
+      const w = node.w || 160, h = node.h || 64;
+      
+      if (node.type === 'task') {
+        shape = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
+        shape.setAttribute('width', w);
+        shape.setAttribute('height', h);
+        shape.setAttribute('rx', '10');
+        shape.setAttribute('fill', '#3B82F6');
+      } else if (node.type === 'gateway') {
+        shape = document.createElementNS('http://www.w3.org/2000/svg', 'polygon');
+        shape.setAttribute('points', `${w/2},0 ${w},${h/2} ${w/2},${h} 0,${h/2}`);
+        shape.setAttribute('fill', '#F59E0B');
+      } else if (node.type === 'start') {
+        shape = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
+        const r = Math.min(w, h) / 2 - 1;
+        shape.setAttribute('cx', w/2);
+        shape.setAttribute('cy', h/2);
+        shape.setAttribute('r', r);
+        shape.setAttribute('fill', '#10B981');
+      } else if (node.type === 'end') {
+        shape = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
+        const r = Math.min(w, h) / 2 - 2;
+        shape.setAttribute('cx', w/2);
+        shape.setAttribute('cy', h/2);
+        shape.setAttribute('r', r);
+        shape.setAttribute('stroke-width', '4');
+        shape.setAttribute('fill', '#EF4444');
+      }
+
+      shape.setAttribute('stroke', '#334155');
+      shape.setAttribute('stroke-width', '2');
+      shape.classList.add('node-shape');
+      g.appendChild(shape);
+
+      // Label
+      const label = document.createElementNS('http://www.w3.org/2000/svg', 'text');
+      label.setAttribute('x', w/2);
+      label.setAttribute('y', h/2 + 4);
+      label.setAttribute('text-anchor', 'middle');
+      label.setAttribute('class', 'select-none');
+      label.style.fontSize = '12px';
+      label.style.fontWeight = 'bold';
+      label.style.fill = 'white';
+      label.textContent = node.name;
+      g.appendChild(label);
+
+      // Connection handle
+      const handle = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
+      handle.setAttribute('cx', w + 6);
+      handle.setAttribute('cy', h/2);
+      handle.setAttribute('r', '5');
+      handle.setAttribute('fill', '#0ea5e9');
+      handle.setAttribute('opacity', '0');
+      g.appendChild(handle);
+
+      // Event listeners
+      g.addEventListener('mouseenter', () => handle.setAttribute('opacity', '1'));
+      g.addEventListener('mouseleave', () => handle.setAttribute('opacity', '0'));
+      g.addEventListener('mousedown', (e) => {
+        if (e.button === 0 && e.target === handle) {
+          startProcessMappingConnect(node.id, e);
+        } else if (e.button === 0) {
+          startDragProcessMappingNode(node.id, e);
+          selectProcessMappingNode(node.id);
+          e.stopPropagation();
+        }
+      });
+      g.addEventListener('click', () => selectProcessMappingNode(node.id));
+      g.addEventListener('dblclick', (e) => {
+        e.stopPropagation();
+        startInlineEditBpmnNode(node.id, label, g);
+      });
+      g.addEventListener('contextmenu', (e) => {
+        e.preventDefault();
+        openProcessMappingNodeContextMenu(e.clientX, e.clientY, node.id);
+      });
+
+      return g;
+    }
+
+    function startProcessMappingConnect(nodeId, e) {
+      e.stopPropagation();
+      const selectedProcess = state.processes.find(p => p.id === state.ui.selectedProcess);
+      const node = selectedProcess?.bpmn.nodes.find(n => n.id === nodeId);
+      if (!node) return;
+
+      const line = document.createElementNS('http://www.w3.org/2000/svg', 'line');
+      const start = { x: node.x + node.w/2, y: node.y + node.h/2 };
+      const w = processMappingWorldToSvgPoint(e.clientX, e.clientY);
+      
+      line.setAttribute('x1', start.x);
+      line.setAttribute('y1', start.y);
+      line.setAttribute('x2', w.x);
+      line.setAttribute('y2', w.y);
+      line.setAttribute('stroke', '#94a3b8');
+      line.setAttribute('stroke-width', '2');
+      line.setAttribute('marker-end', 'url(#processMappingArrow)');
+      processMappingGLinks.appendChild(line);
+
+      processMappingDrag = { type: 'connect', nodeId, tempLine: line };
+    }
+
+    function startDragProcessMappingNode(nodeId, e) {
+      const selectedProcess = state.processes.find(p => p.id === state.ui.selectedProcess);
+      const node = selectedProcess?.bpmn.nodes.find(n => n.id === nodeId);
+      if (!node) return;
+
+      const start = processMappingWorldToSvgPoint(e.clientX, e.clientY);
+      const base = { x: node.x, y: node.y };
+      processMappingDrag = { type: 'node', nodeId };
+
+      const onMove = (ev) => {
+        const w = processMappingWorldToSvgPoint(ev.clientX, ev.clientY);
+        let dx = w.x - start.x, dy = w.y - start.y;
+        let nx = base.x + dx, ny = base.y + dy;
+
+        if (state.ui.snap) {
+          nx = Math.round(nx / GRID) * GRID;
+          ny = Math.round(ny / GRID) * GRID;
+        }
+
+        node.x = nx;
+        node.y = ny;
+        updateProcessMappingNodePosition(nodeId);
+        updateProcessMappingLinksForNode(nodeId);
+        
+        // Show grid guides
+        processMappingGGuides.innerHTML = '';
+        if (state.ui.snap && state.ui.showGrid) {
+          const vLine = document.createElementNS('http://www.w3.org/2000/svg', 'line');
+          vLine.setAttribute('x1', nx); vLine.setAttribute('y1', ny - 200);
+          vLine.setAttribute('x2', nx); vLine.setAttribute('y2', ny + 200);
+          vLine.setAttribute('class', 'guide-line');
+          processMappingGGuides.appendChild(vLine);
+          
+          const hLine = document.createElementNS('http://www.w3.org/2000/svg', 'line');
+          hLine.setAttribute('x1', nx - 200); hLine.setAttribute('y1', ny);
+          hLine.setAttribute('x2', nx + 200); hLine.setAttribute('y2', ny);
+          hLine.setAttribute('class', 'guide-line');
+          processMappingGGuides.appendChild(hLine);
+        }
+      };
+
+      const onUp = () => {
+        window.removeEventListener('pointermove', onMove);
+        window.removeEventListener('pointerup', onUp);
+        processMappingGGuides.innerHTML = '';
+        save();
+      };
+
+      window.addEventListener('pointermove', onMove);
+      window.addEventListener('pointerup', onUp);
+    }
+
+    function updateProcessMappingNodePosition(nodeId) {
+      const selectedProcess = state.processes.find(p => p.id === state.ui.selectedProcess);
+      const node = selectedProcess?.bpmn.nodes.find(n => n.id === nodeId);
+      const g = $(`g.bpmn-node[data-id="${nodeId}"]`, processMappingGNodes);
+      if (node && g) {
+        g.setAttribute('transform', `translate(${node.x},${node.y})`);
+      }
+    }
+
+    function updateProcessMappingLinksForNode(nodeId) {
+      const selectedProcess = state.processes.find(p => p.id === state.ui.selectedProcess);
+      if (!selectedProcess) return;
+
+      selectedProcess.bpmn.links.forEach(link => {
+        if (link.from === nodeId || link.to === nodeId) {
+          const fromNode = selectedProcess.bpmn.nodes.find(n => n.id === link.from);
+          const toNode = selectedProcess.bpmn.nodes.find(n => n.id === link.to);
+          const line = $(`line.bpmn-link[data-id="${link.id}"]`, processMappingGLinks);
+          
+          if (fromNode && toNode && line) {
+            const fromPt = { x: fromNode.x + fromNode.w/2, y: fromNode.y + fromNode.h/2 };
+            const toPt = { x: toNode.x + toNode.w/2, y: toNode.y + toNode.h/2 };
+            
+            line.setAttribute('x1', fromPt.x);
+            line.setAttribute('y1', fromPt.y);
+            line.setAttribute('x2', toPt.x);
+            line.setAttribute('y2', toPt.y);
+            
+            // Update label position if it exists
+            if (link.label) {
+              const label = $(`text[data-link-id="${link.id}"]`, processMappingGLabels);
+              if (label) {
+                const midX = (fromPt.x + toPt.x) / 2;
+                const midY = (fromPt.y + toPt.y) / 2;
+                label.setAttribute('x', midX);
+                label.setAttribute('y', midY - 5);
+              }
+            }
+          }
+        }
+      });
+    }
+
+    function selectProcessMappingNode(nodeId) {
+      processMappingSelection = { nodeId, linkId: null };
+      highlightProcessMappingSelection();
+      renderInspector();
+    }
+
+    function selectProcessMappingLink(linkId) {
+      processMappingSelection = { nodeId: null, linkId };
+      highlightProcessMappingSelection();
+      renderInspector();
+    }
+
+    function highlightProcessMappingSelection() {
+      $$('.bpmn-node', processMappingGNodes).forEach(g => g.classList.remove('node-selected'));
+      $$('line.bpmn-link', processMappingGLinks).forEach(l => l.classList.remove('link-selected'));
+      
+      if (processMappingSelection.nodeId) {
+        const g = $(`g.bpmn-node[data-id="${processMappingSelection.nodeId}"]`, processMappingGNodes);
+        g?.classList.add('node-selected');
+      }
+      
+      if (processMappingSelection.linkId) {
+        const l = $(`line.bpmn-link[data-id="${processMappingSelection.linkId}"]`, processMappingGLinks);
+        l?.classList.add('link-selected');
+      }
+    }
+
+    function openProcessMappingNodeContextMenu(x, y, nodeId) {
+      closeContextMenus();
+      const tpl = $('#contextMenuTpl');
+      const menu = tpl.content.firstElementChild.cloneNode(true);
+      document.body.appendChild(menu);
+      menu.style.left = x + 'px';
+      menu.style.top = y + 'px';
+      
+      menu.querySelector('[data-action="rename"]').onclick = () => {
+        const selectedProcess = state.processes.find(p => p.id === state.ui.selectedProcess);
+        const node = selectedProcess?.bpmn.nodes.find(n => n.id === nodeId);
+        const name = prompt('Rename BPMN element', node.name);
+        if (name) {
+          node.name = name;
+          save();
+          renderProcessMappingCanvas();
+          selectProcessMappingNode(nodeId);
+        }
+        closeContextMenus();
+      };
+      
+      menu.querySelector('[data-action="change-dept"]').style.display = 'none'; // Not applicable for BPMN elements
+      
+      menu.querySelector('[data-action="delete"]').onclick = () => {
+        if (confirm('Delete this BPMN element?')) {
+          const selectedProcess = state.processes.find(p => p.id === state.ui.selectedProcess);
+          if (selectedProcess) {
+            selectedProcess.bpmn.nodes = selectedProcess.bpmn.nodes.filter(n => n.id !== nodeId);
+            selectedProcess.bpmn.links = selectedProcess.bpmn.links.filter(l => l.from !== nodeId && l.to !== nodeId);
+            save();
+            renderProcessMappingCanvas();
+            renderInspector();
+          }
+        }
+        closeContextMenus();
+      };
+      
+      setTimeout(() => window.addEventListener('pointerdown', closeContextMenus, { once: true }), 0);
+    }
+
+    function openProcessMappingLinkContextMenu(x, y, linkId) {
+      closeContextMenus();
+      const menu = document.createElement('div');
+      menu.className = 'context-menu';
+      menu.style.left = x + 'px';
+      menu.style.top = y + 'px';
+      menu.innerHTML = `
+        <button data-action="edit">Edit Label</button>
+        <button data-action="delete" class="text-rose-600">Delete Link</button>
+      `;
+      document.body.appendChild(menu);
+      
+      menu.querySelector('[data-action="edit"]').onclick = () => {
+        const selectedProcess = state.processes.find(p => p.id === state.ui.selectedProcess);
+        const link = selectedProcess?.bpmn.links.find(l => l.id === linkId);
+        if (link) {
+          openEditModal('bpmnLink', link);
+        }
+        closeContextMenus();
+      };
+      
+      menu.querySelector('[data-action="delete"]').onclick = () => {
+        const selectedProcess = state.processes.find(p => p.id === state.ui.selectedProcess);
+        if (selectedProcess) {
+          selectedProcess.bpmn.links = selectedProcess.bpmn.links.filter(l => l.id !== linkId);
+          save();
+          renderProcessMappingCanvas();
+          renderInspector();
+        }
+        closeContextMenus();
+      };
+      
+      setTimeout(() => window.addEventListener('pointerdown', closeContextMenus, { once: true }), 0);
+    }
+
+    // --- Delete Department Fix ---
+    function deleteDept(id){
+      // Don't allow deleting root departments if it's the only one
+      if (state.departments.length === 1 && state.departments[0].id === id) {
+        alert("Cannot delete the last department.");
+        return false;
+      }
+      
+      function _del(list, parentList = null, index = -1){
+        const idx = list.findIndex(d=>d.id===id);
+        if(idx>=0){
+          // remove processes in this subtree
+          const ids=[]; forEachDept(d=>ids.push(d.id), [list[idx]]);
+          const deletedProcessIds = state.processes.filter(p => ids.includes(p.deptId)).map(p => p.id);
+          state.processes = state.processes.filter(p=> !ids.includes(p.deptId));
+          // Remove process relationships
+          state.processRelationships = state.processRelationships.filter(l=> !deletedProcessIds.includes(l.from) && !deletedProcessIds.includes(l.to));
+          list.splice(idx,1); return true;
+        }
+        for(let i = 0; i < list.length; i++){
+          const d = list[i];
+          if(d.children && _del(d.children, list, i)) return true;
+        }
+        return false;
+      }
+      const result = _del(state.departments);
+      if (result) {
+        // Update active dept if it was deleted
+        if (state.ui.activeDept === id) {
+          state.ui.activeDept = state.departments[0]?.id || null;
+        }
+      }
+      return result;
+    }
+
+    function deleteProcess(pid){
+      state.processes = state.processes.filter(p=>p.id!==pid);
+      state.processRelationships = state.processRelationships.filter(l=> l.from!==pid && l.to!==pid);
+    }
+
+    // --- Active Dept select ---
+    function renderActiveDeptSelect(){
+      const sel = $('#activeDeptSelect'); sel.innerHTML='';
+      const options=[]; forEachDept(d=> options.push(d));
+      for(const d of options){ 
+        const opt=document.createElement('option'); 
+        opt.value=d.id; 
+        opt.textContent=d.name; 
+        opt.style.color = getDeptColor(d.id);
+        sel.appendChild(opt); 
+      }
+      sel.value = state.ui.activeDept || options[0]?.id || '';
+      sel.onchange = ()=>{ state.ui.activeDept = sel.value; save(); };
+    }
+
+    // --- Edit Modal ---
+    function openEditModal(type, item) {
+      const modal = $('#editModal');
+      const title = $('#editModalTitle');
+      const content = $('#editModalContent');
+      const saveBtn = $('#editModalSave');
+      const cancelBtn = $('#editModalCancel');
+      
+      modal.classList.remove('hidden');
+      
+      if (type === 'bpmnNode') {
+        title.textContent = 'Edit BPMN Element';
+        content.innerHTML = `
+          <div class="space-y-4">
+            <div>
+              <label class="block text-sm font-medium mb-1">Name</label>
+              <input id="editItemName" type="text" value="${item.name}" class="w-full border rounded-lg px-3 py-2" />
+            </div>
+            <div>
+              <label class="block text-sm font-medium mb-1">Type</label>
+              <select id="editItemType" class="w-full border rounded-lg px-3 py-2">
+                <option value="start" ${item.type === 'start' ? 'selected' : ''}>Start Event</option>
+                <option value="task" ${item.type === 'task' ? 'selected' : ''}>Task</option>
+                <option value="gateway" ${item.type === 'gateway' ? 'selected' : ''}>Gateway</option>
+                <option value="end" ${item.type === 'end' ? 'selected' : ''}>End Event</option>
+              </select>
+            </div>
+          </div>
+        `;
+        
+        saveBtn.onclick = () => {
+          item.name = $('#editItemName').value;
+          item.type = $('#editItemType').value;
+          save();
+          renderProcessMappingCanvas();
+          modal.classList.add('hidden');
+        };
+      } else if (type === 'bpmnLink' || type === 'relationshipLink') {
+        title.textContent = type === 'bpmnLink' ? 'Edit BPMN Link' : 'Edit Process Relationship';
+        content.innerHTML = `
+          <div class="space-y-4">
+            <div>
+              <label class="block text-sm font-medium mb-1">Label</label>
+              <input id="editItemLabel" type="text" value="${item.label || ''}" class="w-full border rounded-lg px-3 py-2" placeholder="Optional label" />
+            </div>
+          </div>
+        `;
+        
+        saveBtn.onclick = () => {
+          item.label = $('#editItemLabel').value;
+          save();
+          if (type === 'bpmnLink') {
+            renderProcessMappingCanvas();
+          } else {
+            renderRelationshipsCanvas();
+          }
+          modal.classList.add('hidden');
+        };
+      }
+      
+      cancelBtn.onclick = () => {
+        modal.classList.add('hidden');
+      };
+      
+      // Close on escape
+      const escapeHandler = (e) => {
+        if (e.key === 'Escape') {
+          modal.classList.add('hidden');
+          document.removeEventListener('keydown', escapeHandler);
+        }
+      };
+      document.addEventListener('keydown', escapeHandler);
+    }
+
+    // --- Inspector ---
+    function renderInspector(){
+      const panel = $('#inspectorPanel'); 
+      panel.innerHTML='';
+      
+      // Handle different selections based on current tab
+      if (state.ui.currentTab === 'processMapping') {
+        if (processMappingSelection.nodeId) {
+          const selectedProcess = state.processes.find(p => p.id === state.ui.selectedProcess);
+          const node = selectedProcess?.bpmn.nodes.find(n => n.id === processMappingSelection.nodeId);
+          if (node) {
+            const wrap = document.createElement('div'); 
+            wrap.className='space-y-2';
+            wrap.innerHTML = `
+              <div class="text-xs uppercase text-slate-500">BPMN Element</div>
+              <label class="block">Name <input id="nName" class="mt-1 w-full border rounded-lg px-2 py-1 text-sm" value="${node.name}"></label>
+              <label class="block">Type
+                <select id="nType" class="mt-1 w-full border rounded-lg px-2 py-1 text-sm">
+                  <option value="start">Start Event</option>
+                  <option value="task">Task</option>
+                  <option value="gateway">Gateway</option>
+                  <option value="end">End Event</option>
+                </select>
+              </label>
+              <div class="text-xs text-slate-500 p-2 bg-slate-50 rounded">
+                Position: (${Math.round(node.x)}, ${Math.round(node.y)})<br>
+                Size: ${node.w || 160} × ${node.h || 64}
+              </div>
+              <div class="flex gap-2 pt-2">
+                <button id="deleteNode" class="px-3 py-1.5 rounded-lg bg-rose-50 text-rose-700">Delete</button>
+              </div>`;
+            panel.appendChild(wrap);
+            $('#nType').value = node.type;
+            $('#nName').oninput = (e)=>{ node.name = e.target.value; save(); renderProcessMappingCanvas(); };
+            $('#nType').onchange = (e)=>{ node.type = e.target.value; save(); renderProcessMappingCanvas(); };
+            $('#deleteNode').onclick = ()=>{ 
+              if(confirm('Delete this BPMN element?')){ 
+                selectedProcess.bpmn.nodes = selectedProcess.bpmn.nodes.filter(n => n.id !== node.id);
+                selectedProcess.bpmn.links = selectedProcess.bpmn.links.filter(l => l.from !== node.id && l.to !== node.id);
+                save(); 
+                renderProcessMappingCanvas(); 
+                renderInspector();
+              }
+            };
+          }
+        } else if (processMappingSelection.linkId) {
+          const selectedProcess = state.processes.find(p => p.id === state.ui.selectedProcess);
+          const link = selectedProcess?.bpmn.links.find(l => l.id === processMappingSelection.linkId);
+          if (link) {
+            const fromNode = selectedProcess.bpmn.nodes.find(n => n.id === link.from);
+            const toNode = selectedProcess.bpmn.nodes.find(n => n.id === link.to);
+            const wrap = document.createElement('div'); wrap.className='space-y-2';
+            wrap.innerHTML = `
+              <div class="text-xs uppercase text-slate-500">BPMN Link</div>
+              <div>From: <span class="font-medium">${fromNode?.name||'?'}</span></div>
+              <div>To: <span class="font-medium">${toNode?.name||'?'}</span></div>
+              <label class="block">Label <input id="lLabel" class="mt-1 w-full border rounded-lg px-2 py-1 text-sm" value="${link.label || ''}" placeholder="Optional"></label>
+              <div class="flex gap-2 pt-2">
+                <button id="deleteLink" class="px-3 py-1.5 rounded-lg bg-rose-50 text-rose-700">Delete</button>
+              </div>`;
+            panel.appendChild(wrap);
+            $('#lLabel').oninput = (e)=>{ link.label = e.target.value; save(); renderProcessMappingCanvas(); };
+            $('#deleteLink').onclick = ()=>{ 
+              selectedProcess.bpmn.links = selectedProcess.bpmn.links.filter(l => l.id !== link.id); 
+              save(); 
+              renderProcessMappingCanvas(); 
+              processMappingSelection = {}; 
+              renderInspector(); 
+            };
+          }
+        } else {
+          panel.innerHTML = '<div class="text-slate-500">Select a BPMN element or link to edit properties.<br><br>💡 <strong>Tip:</strong> Double-click on elements to quickly edit them.</div>';
+        }
+      } else if (state.ui.currentTab === 'relationships') {
+        if (relationshipsSelection.processId) {
+          const process = state.processes.find(p => p.id === relationshipsSelection.processId);
+          const dept = findDeptById(process?.deptId);
+          if (process) {
+            const wrap = document.createElement('div'); wrap.className='space-y-2';
+            wrap.innerHTML = `
+              <div class="text-xs uppercase text-slate-500">Process Node</div>
+              <div class="text-sm font-medium">${process.name}</div>
+              <div class="text-xs text-slate-500">${dept?.name || 'Unknown Department'}</div>
+              <div class="flex gap-2 pt-2">
+                <button id="mapProcess" class="px-3 py-1.5 rounded-lg bg-blue-50 text-blue-700">Map Process</button>
+              </div>`;
+            panel.appendChild(wrap);
+            $('#mapProcess').onclick = ()=>{ 
+              selectProcessForMapping(process.id); 
+              switchTab('processMapping'); 
+            };
+          }
+        } else if (relationshipsSelection.linkId) {
+          const link = state.processRelationships.find(l => l.id === relationshipsSelection.linkId);
+          if (link) {
+            const fromProcess = state.processes.find(p => p.id === link.from);
+            const toProcess = state.processes.find(p => p.id === link.to);
+            const wrap = document.createElement('div'); wrap.className='space-y-2';
+            wrap.innerHTML = `
+              <div class="text-xs uppercase text-slate-500">Process Relationship</div>
+              <div>From: <span class="font-medium">${fromProcess?.name||'?'}</span></div>
+              <div>To: <span class="font-medium">${toProcess?.name||'?'}</span></div>
+              <label class="block">Label <input id="lLabel" class="mt-1 w-full border rounded-lg px-2 py-1 text-sm" value="${link.label || ''}" placeholder="Optional"></label>
+              <div class="flex gap-2 pt-2">
+                <button id="deleteLink" class="px-3 py-1.5 rounded-lg bg-rose-50 text-rose-700">Delete</button>
+              </div>`;
+            panel.appendChild(wrap);
+            $('#lLabel').oninput = (e)=>{ link.label = e.target.value; save(); renderRelationshipsCanvas(); };
+            $('#deleteLink').onclick = ()=>{ 
+              state.processRelationships = state.processRelationships.filter(l => l.id !== link.id); 
+              save(); 
+              renderRelationshipsCanvas(); 
+              relationshipsSelection = {}; 
+              renderInspector(); 
+            };
+          }
+        } else {
+          panel.innerHTML = '<div class="text-slate-500">Select a process or relationship to edit properties.<br><br>💡 <strong>Tip:</strong> Connect processes by dragging from the blue handle on the right side.</div>';
+        }
+      } else {
+        panel.innerHTML = '<div class="text-slate-500">Select an item to edit properties.<br><br>💡 <strong>Tips:</strong><br>• Click processes to map their internal flow<br>• Create relationships between processes<br>• Double-click elements to edit quickly</div>';
+      }
+    }
+
+    function closeContextMenus(){ $$('.context-menu').forEach(m=>m.remove()); }
+
+    // --- Inline Edit for BPMN Nodes ---
+    let isInlineEditing = false;
+    let inlineEditInput = null;
+
+    function startInlineEditBpmnNode(nodeId, labelElement, groupElement) {
+      if (isInlineEditing) return;
+      
+      const selectedProcess = state.processes.find(p => p.id === state.ui.selectedProcess);
+      const node = selectedProcess?.bpmn.nodes.find(n => n.id === nodeId);
+      if (!node) return;
+
+      isInlineEditing = true;
+
+      // Create inline input
+      const input = document.createElementNS('http://www.w3.org/2000/svg', 'foreignObject');
+      input.setAttribute('x', labelElement.getAttribute('x') - 50);
+      input.setAttribute('y', labelElement.getAttribute('y') - 15);
+      input.setAttribute('width', '100');
+      input.setAttribute('height', '30');
+
+      const div = document.createElement('div');
+      div.innerHTML = `<input type="text" value="${node.name}" style="width: 100%; font-size: 12px; padding: 2px; border: 1px solid #3b82f6; background: white; text-align: center; font-weight: bold;" />`;
+      
+      const textInput = div.querySelector('input');
+      inlineEditInput = textInput;
+      
+      input.appendChild(div);
+      groupElement.appendChild(input);
+      
+      // Hide original label
+      labelElement.style.display = 'none';
+      
+      // Focus and select text
+      setTimeout(() => {
+        textInput.focus();
+        textInput.select();
+      }, 0);
+
+      const finishEdit = () => {
+        if (!isInlineEditing) return;
+        
+        const newName = textInput.value.trim();
+        if (newName) {
+          node.name = newName;
+          save();
+        }
+        
+        // Clean up
+        groupElement.removeChild(input);
+        labelElement.style.display = '';
+        labelElement.textContent = node.name;
+        
+        isInlineEditing = false;
+        inlineEditInput = null;
+        
+        selectProcessMappingNode(nodeId);
+      };
+
+      // Event handlers
+      textInput.addEventListener('keydown', (e) => {
+        e.stopPropagation(); // Prevent global keydown handler
+        if (e.key === 'Enter') {
+          finishEdit();
+        } else if (e.key === 'Escape') {
+          // Cancel edit without saving
+          groupElement.removeChild(input);
+          labelElement.style.display = '';
+          isInlineEditing = false;
+          inlineEditInput = null;
+        }
+      });
+
+      textInput.addEventListener('blur', finishEdit);
+    }
+
+    // --- Keyboard ---
+    window.addEventListener('keydown', (e)=>{
+      // Skip global key handlers during inline editing
+      if (isInlineEditing && inlineEditInput) {
+        return; // Let the input handle its own events
+      }
+
+      if(e.key==='Delete' || e.key==='Backspace'){
+        if (state.ui.currentTab === 'processMapping') {
+          if (processMappingSelection.nodeId) {
+            const selectedProcess = state.processes.find(p => p.id === state.ui.selectedProcess);
+            if (selectedProcess) {
+              selectedProcess.bpmn.nodes = selectedProcess.bpmn.nodes.filter(n => n.id !== processMappingSelection.nodeId);
+              selectedProcess.bpmn.links = selectedProcess.bpmn.links.filter(l => l.from !== processMappingSelection.nodeId && l.to !== processMappingSelection.nodeId);
+              processMappingSelection = {};
+              save();
+              renderProcessMappingCanvas();
+              renderInspector();
+            }
+          } else if (processMappingSelection.linkId) {
+            const selectedProcess = state.processes.find(p => p.id === state.ui.selectedProcess);
+            if (selectedProcess) {
+              selectedProcess.bpmn.links = selectedProcess.bpmn.links.filter(l => l.id !== processMappingSelection.linkId);
+              processMappingSelection = {};
+              save();
+              renderProcessMappingCanvas();
+              renderInspector();
+            }
+          }
+        } else if (state.ui.currentTab === 'relationships') {
+          if (relationshipsSelection.linkId) {
+            state.processRelationships = state.processRelationships.filter(l => l.id !== relationshipsSelection.linkId);
+            relationshipsSelection = {};
+            save();
+            renderRelationshipsCanvas();
+            renderInspector();
+          }
+        }
+      }
+      if((e.ctrlKey||e.metaKey) && e.key.toLowerCase()==='s'){ e.preventDefault(); save(); }
+      if((e.ctrlKey||e.metaKey) && e.key==='='){ state.view.zoom=Math.min(3,state.view.zoom*1.1); updateProcessMappingWorldTransform(); }
+      if((e.ctrlKey||e.metaKey) && e.key==='-'){ state.view.zoom=Math.max(0.3,state.view.zoom*0.9); updateProcessMappingWorldTransform(); }
+      if((e.ctrlKey||e.metaKey) && e.key==='0'){ state.view.zoom=1; updateProcessMappingWorldTransform(); }
+    });
+
+    // --- Topbar controls ---
+    $('#zoomInBtn').onclick = ()=>{ state.view.zoom=Math.min(3,state.view.zoom*1.1); save(); updateProcessMappingWorldTransform(); };
+    $('#zoomOutBtn').onclick= ()=>{ state.view.zoom=Math.max(0.3,state.view.zoom*0.9); save(); updateProcessMappingWorldTransform(); };
+    $('#fitBtn').onclick = ()=>{ fitToScreen(); };
+    $('#snapToggle').onchange= (e)=>{ state.ui.snap = e.target.checked; save(); };
+    $('#gridToggle').onchange= (e)=>{ state.ui.showGrid = e.target.checked; save(); updateProcessMappingWorldTransform(); };
+
+    function fitToScreen(){
+      if (state.ui.currentTab === 'processMapping') {
+        const selectedProcess = state.processes.find(p => p.id === state.ui.selectedProcess);
+        if (!selectedProcess || selectedProcess.bpmn.nodes.length === 0) {
+          state.view.zoom = 1;
+          state.view.panX = 200;
+          state.view.panY = 120;
+          updateProcessMappingWorldTransform();
+          return;
+        }
+        const minX = Math.min(...selectedProcess.bpmn.nodes.map(n => n.x));
+        const minY = Math.min(...selectedProcess.bpmn.nodes.map(n => n.y));
+        const maxX = Math.max(...selectedProcess.bpmn.nodes.map(n => n.x + n.w));
+        const maxY = Math.max(...selectedProcess.bpmn.nodes.map(n => n.y + n.h));
+        const w = maxX - minX, h = maxY - minY;
+        const pad = 80;
+        const wrapper = $('#processMappingCanvasWrapper');
+        const zx = (wrapper.clientWidth - pad) / w;
+        const zy = (wrapper.clientHeight - pad) / h;
+        const z = Math.max(0.3, Math.min(2, Math.min(zx, zy)));
+        state.view.zoom = z;
+        state.view.panX = -(minX + w/2) * z + wrapper.clientWidth/2;
+        state.view.panY = -(minY + h/2) * z + wrapper.clientHeight/2;
+        save();
+        updateProcessMappingWorldTransform();
+      }
+    }
+
+    // --- Root Add Dept ---
+    $('#addDeptRoot').onclick = ()=>{ 
+      const name = prompt('Department name?', 'New Department');
+      if (name) {
+        state.departments.push({ id: uid(), name, expanded:true, children: [] }); 
+        save(); renderAll(); 
+      }
+    };
+
+    // --- Load & Initial render ---
+    load();
+    function renderAll(){ 
+      renderTreeSidebar(); 
+      renderActiveDeptSelect(); 
+      updateSelectedProcessInfo();
+      if (state.ui.currentTab === 'hierarchy') renderHierarchyVisualization();
+      else if (state.ui.currentTab === 'relationships') renderRelationshipsCanvas();
+      else if (state.ui.currentTab === 'processMapping') renderProcessMappingCanvas();
+      renderInspector(); 
+    }
+    renderAll();
+
+    // --- Palette Drag & Drop Setup ---
+    $$('.palette-item').forEach(item => {
+      item.addEventListener('dragstart', (e) => {
+        const type = item.dataset.type;
+        e.dataTransfer.setData('text/plain', type);
+        e.dataTransfer.effectAllowed = 'copy';
+        console.log('Drag started for:', type);
+      });
+    });
+
+    // --- Initialize with correct tab ---
+    switchTab(state.ui.currentTab || 'hierarchy');
+
+  </script>
+</body>
+</html>
